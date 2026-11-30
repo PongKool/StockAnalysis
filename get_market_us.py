@@ -36,7 +36,7 @@ def parse_position(entry):
 # Fractional shares (e.g., 1.5, 0.45) are fully supported!
 my_portfolio = {
     "AMZN": {"cost": 0, "shares": 0.0}, 
-    "META": {"cost": 0, "shares": 0.0}, 
+    "META": {"cost": 638.71, "shares": 3.13}, 
     "COST": {"cost": 0, "shares": 0.0},
     "AMAT": {"cost": 0, "shares": 0},
     "NVDA": {"cost": 227.81, "shares": 15.34}, 
@@ -46,10 +46,10 @@ my_portfolio = {
     "GOOG": {"cost": 0, "shares": 0.0}, 
     "SNDK": {"cost": 0, "shares": 0}, 
     "ARCC": {"cost": 18.66, "shares": 133.80}, 
-    "LLY":  {"cost": 1193.15, "shares": 1.67}, 
+    "LLY":  {"cost": 1233.56, "shares": 2.02}, 
     "GEV":  {"cost": 958.98, "shares": 3.64}, 
     "DELL": {"cost": 0, "shares": 0.0}, 
-    "TSM":  {"cost": 0, "shares": 0}, 
+    "TSM":  {"cost": 414.60, "shares": 4.82}, 
     "SNPS": {"cost": 0, "shares": 0.0}, 
     "ASML": {"cost": 0, "shares": 0},
     "VST":  {"cost": 0, "shares": 0},
