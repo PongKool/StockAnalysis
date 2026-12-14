@@ -36,26 +36,27 @@ def parse_position(entry):
 # Fractional shares (e.g., 1.5, 0.45) are fully supported!
 my_portfolio = {
     "AMZN": {"cost": 0, "shares": 0.0}, 
-    "META": {"cost": 638.71, "shares": 3.13}, 
+    "META": {"cost": 638.58, "shares": 4.69}, 
     "COST": {"cost": 0, "shares": 0.0},
     "AMAT": {"cost": 0, "shares": 0},
-    "NVDA": {"cost": 227.81, "shares": 15.34}, 
+    "NVDA": {"cost": 224.71, "shares": 1.85}, 
     "AVGO": {"cost": 0, "shares": 0}, 
     "MSFT": {"cost": 0, "shares": 0.0}, 
-    "ZS":   {"cost": 243.94, "shares": 8.19}, 
+    "AMD":   {"cost": 490.65, "shares": 3.05}, 
     "GOOG": {"cost": 0, "shares": 0.0}, 
     "SNDK": {"cost": 0, "shares": 0}, 
-    "ARCC": {"cost": 18.66, "shares": 133.80}, 
-    "LLY":  {"cost": 1233.56, "shares": 2.02}, 
+    "ARCC": {"cost": 18.72, "shares": 159.96}, 
+    "LLY":  {"cost": 1255.76, "shares": 2.39}, 
     "GEV":  {"cost": 958.98, "shares": 3.64}, 
-    "DELL": {"cost": 0, "shares": 0.0}, 
-    "TSM":  {"cost": 414.60, "shares": 4.82}, 
-    "SNPS": {"cost": 0, "shares": 0.0}, 
+    "DELL": {"cost": 377.12, "shares": 3.97}, 
+    "TSM":  {"cost": 405.88, "shares": 6.16}, 
+    "PLTR": {"cost": 177.41, "shares": 14.07}, 
     "ASML": {"cost": 0, "shares": 0},
     "VST":  {"cost": 0, "shares": 0},
-    "MA":   {"cost": 585.81, "shares": 4.26},
+    "MA":   {"cost": 0, "shares": 0},
     "DIS":  {"cost": 0, "shares": 0.0},
-    "SKHY": {"cost": 143.78, "shares": 13.89}    
+    "SKHY": {"cost": 141.67, "shares": 17.62}
+  #  "ANT": {"cost": 103.68, "shares": 24.08}
 }
 
 # Tickers with short trading history (e.g. recent IPOs/ADRs like SKHY) that need a 30-bar minimum instead of original 200 bars
