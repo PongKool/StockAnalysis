@@ -35,28 +35,28 @@ SUPPORT_BUFFER_PCT = 0.030
 # ==============================================================================
 my_costs = {
     # Official Top 15 Market Cap Equities on SET
-    "DELTA.BK": 0,
-    "PTT.BK": 41.42,
-    "ADVANC.BK": 349.31,
+    "DELTA.BK": 259.23,
+    "PTT.BK": 41.62,
+    "ADVANC.BK": 355.31,
     "GULF.BK": 62.60,
     "AOT.BK": 0,
-    "KTB.BK": 44.68,
-    "KBANK.BK": 254.72,
+    "KTB.BK": 44.55,
+    "KBANK.BK": 253.22,
     "PTTEP.BK": 0,
-    "SCB.BK": 154.30,
-    "TRUE.BK": 0,
+    "SCB.BK": 153.51,
+    "TRUE.BK": 12.91,
     "CPALL.BK": 0,
-    "BBL.BK": 194.33,
+    "BBL.BK": 193.83,
     "BDMS.BK": 0,
     "SCC.BK": 0,
-    "PRM.BK": 8.85,
+    "CRC.BK": 0,
     # User's Additional Holdings & Watchlist
-    "HANA.BK": 52.63,
-    "TU.BK": 0,
-    "WHA.BK": 4.88,
-    "BCP.BK": 53.62,
-    "GPSC.BK": 49.60,
-    "PTTGC.BK": 54.09,
+    "BEM.BK": 6.91,
+    "TU.BK": 13.33,
+    "WHA.BK": 4.87,
+    "BCP.BK": 53.80,
+    "BH.BK": 0,
+    "GPSC.BK": 48.97,
     "IVL.BK": 0
 }
 
@@ -240,13 +240,13 @@ for ticker in tickers:
         except Exception:
             poc_midpoint = latest_close
 
-        # 6. Support & Resistance
+        # 6. Support & Resistance (exclude current bar so breakouts/breakdowns can actually trigger)
         if latest_close > poc_midpoint:
             support_level = poc_midpoint
-            resistance_level = float(sma_50 if sma_50 > latest_close else hist_macro['High'].max())
+            resistance_level = float(sma_50 if sma_50 > latest_close else hist_macro['High'].iloc[:-1].max())
         else:
             resistance_level = poc_midpoint
-            support_level = float(sma_50 if sma_50 < latest_close else hist_macro['Low'].min())
+            support_level = float(sma_50 if sma_50 < latest_close else hist_macro['Low'].iloc[:-1].min())
 
         if (resistance_level - support_level) < (1.0 * atr):
             support_level = latest_close - (1.5 * atr)
@@ -391,8 +391,8 @@ for ticker in tickers:
                     quant_rec = "Buy (Leader Breakout)"
                     quant_note = f"SET Rank {rank_display} Momentum Leader breakout above {resistance_level:.2f} THB with volume ({vol_ratio:.1f}x). Target: {target_price:.2f} THB."
                 elif bullish_macd and rising_obv and has_reversal_candle and (not is_heavy_selling):
-                    quant_rec = "Buy (Leader Breakout)"
-                    quant_note = f"SET Rank {rank_display} Momentum Leader holding high momentum ({m_score:.1f}% ROC). Target: {target_price:.2f} THB."
+                    quant_rec = "Watch"
+                    quant_note = f"SET Rank {rank_display} Momentum Leader holding momentum ({m_score:.1f}% ROC) below resistance. Wait for confirmed breakout above {resistance_level:.2f} THB."
                 else:
                     quant_rec = "Watch"
                     quant_note = f"SET Rank {rank_display} Momentum Leader consolidating. Waiting for confirmed 20 EMA bounce or breakout."
