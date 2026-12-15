@@ -50,7 +50,7 @@ my_portfolio = {
     "GEV":  {"cost": 0, "shares": 0}, 
     "DELL": {"cost": 377.12, "shares": 3.97}, 
     "TSM":  {"cost": 0, "shares": 0}, 
-    "PLTR": {"cost": 177.41, "shares": 14.07}, 
+    "PLTR": {"cost": 0, "shares": 0}, 
     "ASML": {"cost": 0, "shares": 0},
     "VST":  {"cost": 0, "shares": 0},
     "MA":   {"cost": 0, "shares": 0},
@@ -61,7 +61,14 @@ my_portfolio = {
 }
 
 # Tickers with short trading history (e.g. recent IPOs/ADRs like SKHY) that need a 30-bar minimum instead of original 200 bars
-SHORT_HISTORY_TICKERS = {"SKHY", "ANT"}
+SHORT_HISTORY_TICKERS = {"SKHY"}
+
+# Optional Ex-Dividend (XD) override when Yahoo Finance hasn't logged a large payout yet.
+# Format: {"TICKER": ("YYYY-MM-DD", dividend_per_share)}
+# Automatically disables itself once Yahoo Finance records the dividend in .dividends.
+XD_OVERRIDES = {
+    "IHAK": ("2026-12-15", 4.4828),
+}
 
 # Backward compatibility alias
 my_costs = {k: parse_position(v)[0] for k, v in my_portfolio.items()}
@@ -152,6 +159,48 @@ for ticker in tickers:
             continue
             
         hist = hist.dropna(subset=['Close'])
+
+        # --- EX-DIVIDEND (XD) ADJUSTMENT GUARD (All Stocks + ETF Overrides) ---
+        xd_tag = ""
+        xd_date_str, xd_div = None, 0.0
+        t_obj = yf.Ticker(ticker)
+
+        if ticker in XD_OVERRIDES:
+            xd_date_str, xd_div = XD_OVERRIDES[ticker]
+        else:
+            try:
+                t_info = t_obj.info
+                ex_ts = t_info.get("exDividendDate")
+                last_div = t_info.get("lastDividendValue")
+                if isinstance(ex_ts, (int, float)) and last_div is not None and float(last_div) > 0:
+                    xd_date_str = datetime.fromtimestamp(ex_ts, tz=timezone.utc).strftime("%Y-%m-%d")
+                    xd_div = float(last_div)
+            except Exception:
+                pass
+
+        if xd_date_str and xd_div > 0:
+            latest_bar_str = hist.index[-1].strftime("%Y-%m-%d")
+            days_since_xd = (pd.Timestamp(latest_bar_str) - pd.Timestamp(xd_date_str)).days
+            if 0 <= days_since_xd <= 3:
+                try:
+                    divs = t_obj.dividends
+                    already_logged = (
+                        not divs.empty and
+                        any(abs((pd.Timestamp(d.strftime("%Y-%m-%d")) - pd.Timestamp(xd_date_str)).days) <= 2 and float(v) > 0 for d, v in divs.items())
+                    )
+                except Exception:
+                    already_logged = False
+
+                prior_mask = hist.index.strftime("%Y-%m-%d") < xd_date_str
+                if (not already_logged) and prior_mask.any():
+                    prev_close_before_xd = float(hist.loc[prior_mask, "Close"].iloc[-1])
+                    if prev_close_before_xd > xd_div > 0:
+                        adj_factor = (prev_close_before_xd - xd_div) / prev_close_before_xd
+                        for col in ["Open", "High", "Low", "Close"]:
+                            if col in hist.columns:
+                                hist.loc[prior_mask, col] = hist.loc[prior_mask, col] * adj_factor
+                        xd_tag = f"[XD -{xd_div:.2f}]"
+
         latest_close = hist['Close'].iloc[-1]
         
         # --- ATR & TRAILING STOP LOSS (Proven 4.25x Parameter: +304.56% Return, 68.1% Win Rate, 0.69 Sharpe) ---
@@ -372,6 +421,8 @@ for ticker in tickers:
 
         # --- DYNAMIC INSTITUTIONAL SYNTHESIS & DECISION ENGINE ---
         tags = []
+        if xd_tag:
+            tags.append(xd_tag)
         if div_status != "None":
             tags.append(f"[{div_status}]")
         if is_squeezed:
@@ -531,6 +582,7 @@ for ticker in tickers:
             "dist_s": dist_s,
             "is_oversold": is_oversold if 'is_oversold' in locals() else False,
             "divergence": div_status,
+            "xd_tag": xd_tag,
             "is_owned": is_owned
         }
         
@@ -566,6 +618,7 @@ CORE MISSION:
 1. **Strict Recommendation Alignment:** Maintain perfect alignment with the quantitative engine's signal (`Quant_Rec` and `Quant_Trend`). For unowned watchlist stocks (Cost: N/A), recommendations must strictly be 'Buy' or 'Watch' (never 'Hold' or 'Sell'). For owned portfolio stocks, recommendations can be 'Buy', 'Hold', 'Hold (Accumulate)', or 'Sell (Cut Loss)'/'Sell (Take-Profit)'. The mathematical edge of this portfolio relies on discipline (4.25x ATR stops, 3.0:1 profit targets, and confirmed bounces yielding a 68.1% win rate and 0.69 Sharpe).
 2. **Institutional Technical Justification (`important_note`):** Craft a crisp, high-density justification strictly under 45 words for each stock.
    - If [Bullish Divergence] or [Bearish Divergence] is active, MUST explicitly state `[Bullish Divergence]` or `[Bearish Divergence]` at the very start of the note.
+   - If `Quant_Note` includes `[XD -...]`, MUST explicitly state `[XD -...]` (ex-dividend adjustment) at the start of the note.
    - Explicitly cite key price milestones: Support ($S), Resistance ($R), 3.0:1 Target ($Target3R), or Stop ($Stop).
    - If [Squeeze Active], mention that volatility squeeze expansion is imminent.
    - If testing resistance, state whether it is holding for breakout above $(R+0.01) toward $Target3R.
@@ -774,6 +827,10 @@ with pdf.table(col_widths=column_widths, text_align="LEFT", line_height=4.5, pad
             lower_note = note_text.lower()
             if "testing support" in lower_note or "testing major support" in lower_note or "at support" in lower_note:
                 note_text = market_metrics.get("quant_note", note_text)
+        # Guardrail: always preserve [XD -...] tag in the PDF note when active
+        xd_tag_val = market_metrics.get("xd_tag", "")
+        if xd_tag_val and "xd" not in note_text.lower():
+            note_text = f"{xd_tag_val} {note_text}"
         row.cell(
             note_text,
             style=FontFace(size_pt=6.5, color=(71, 85, 105), fill_color=bg_color)
