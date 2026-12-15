@@ -61,7 +61,7 @@ my_portfolio = {
 }
 
 # Tickers with short trading history (e.g. recent IPOs/ADRs like SKHY) that need a 30-bar minimum instead of original 200 bars
-SHORT_HISTORY_TICKERS = {"SKHY"}
+SHORT_HISTORY_TICKERS = {"SKHY", "ANT"}
 
 # Optional Ex-Dividend (XD) override when Yahoo Finance hasn't logged a large payout yet.
 # Format: {"TICKER": ("YYYY-MM-DD", dividend_per_share)}
@@ -464,7 +464,8 @@ for ticker in tickers:
                 quant_note = f"{tag_str}Reached 3:1 target {target_3r:.2f} (+{pnl_pct:.1f}% P&L). Take profit to lock in asymmetric gains."
                 
             # 3. Bearish Divergence in Profitable Position
-            elif is_profitable and (is_bear_div or (obv_trend == "Falling" and "Bearish Crossover" in macd_status)):
+            # Guard: do not trigger early Bearish Divergence Take-Profit on an XD day while MACD remains Bullish
+            elif is_profitable and not (xd_tag and "Bullish" in macd_status) and (is_bear_div or (obv_trend == "Falling" and "Bearish Crossover" in macd_status)):
                 quant_rec = "Sell (Take-Profit)"
                 quant_trend = "Bearish"
                 div_reason = f" ({', '.join(bear_div_desc)})" if bear_div_desc else ""
