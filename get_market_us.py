@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from fpdf import FPDF
 from fpdf.fonts import FontFace
 from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
 import pandas as pd
 import pandas_ta as ta
 import numpy as np
@@ -145,6 +146,8 @@ except Exception as e:
 calculated_market_data = {}
 quant_decision_data = []
 data_summary = f"GLOBAL TECH REGIME (QQQ): {tech_market_regime}\n"
+now_ny = datetime.now(ZoneInfo("America/New_York"))
+is_us_market_open = (now_ny.weekday() < 5) and ((9, 30) <= (now_ny.hour, now_ny.minute) < (16, 5))
 
 for ticker in tickers:
     try:
@@ -213,8 +216,11 @@ for ticker in tickers:
         atr_stop_loss = float(latest_close - (4.25 * atr))
         
         # --- OBV (14-Day & 5-Day Volume Momentum) ---
-        direction = hist['Close'].diff().apply(lambda x: 1 if x > 0 else (-1 if x < 0 else 0))
-        obv = (direction * hist['Volume']).cumsum()
+        # Wait for volume to settle: while US market is open, exclude today's incomplete intraday bar
+        is_intraday_bar = is_us_market_open and (hist.index[-1].date() == now_ny.date()) and (len(hist) > 20)
+        hist_obv = hist.iloc[:-1] if is_intraday_bar else hist
+        direction = hist_obv['Close'].diff().apply(lambda x: 1 if x > 0 else (-1 if x < 0 else 0))
+        obv = (direction * hist_obv['Volume']).cumsum()
         latest_obv = obv.iloc[-1]
         
         obv_ema14 = obv.ewm(span=14, adjust=False).mean()
