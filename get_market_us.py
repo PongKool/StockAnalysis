@@ -36,31 +36,32 @@ def parse_position(entry):
 # Fractional shares (e.g., 1.5, 0.45) are fully supported!
 my_portfolio = {
     "AMZN": {"cost": 0, "shares": 0.0}, 
-    "META": {"cost": 638.58, "shares": 4.69}, 
+    "META": {"cost": 0, "shares": 0.0}, 
     "COST": {"cost": 0, "shares": 0.0},
     "AMAT": {"cost": 0, "shares": 0},
-    "NVDA": {"cost": 224.71, "shares": 1.85}, 
+    "NVDA": {"cost": 0, "shares": 0}, 
     "AVGO": {"cost": 0, "shares": 0}, 
     "MSFT": {"cost": 0, "shares": 0.0}, 
     "AMD":   {"cost": 490.65, "shares": 3.05}, 
-    "GOOG": {"cost": 0, "shares": 0.0}, 
+    "GOOG": {"cost": 264.07, "shares": 7.56}, 
     "SNDK": {"cost": 0, "shares": 0}, 
-    "ARCC": {"cost": 18.72, "shares": 159.96}, 
+    "ARCC": {"cost": 18.62, "shares": 187.72}, 
     "LLY":  {"cost": 1255.76, "shares": 2.39}, 
-    "GEV":  {"cost": 958.98, "shares": 3.64}, 
+    "GEV":  {"cost": 0, "shares": 0}, 
     "DELL": {"cost": 377.12, "shares": 3.97}, 
-    "TSM":  {"cost": 405.88, "shares": 6.16}, 
+    "TSM":  {"cost": 0, "shares": 0}, 
     "PLTR": {"cost": 177.41, "shares": 14.07}, 
     "ASML": {"cost": 0, "shares": 0},
     "VST":  {"cost": 0, "shares": 0},
     "MA":   {"cost": 0, "shares": 0},
     "DIS":  {"cost": 0, "shares": 0.0},
-    "SKHY": {"cost": 141.67, "shares": 17.62}
-  #  "ANT": {"cost": 103.68, "shares": 24.08}
+    "SKHY": {"cost": 141.67, "shares": 17.62},
+    "ANT": {"cost": 103.68, "shares": 24.08},
+    "IHAK": {"cost": 72.27, "shares": 48.36}
 }
 
 # Tickers with short trading history (e.g. recent IPOs/ADRs like SKHY) that need a 30-bar minimum instead of original 200 bars
-SHORT_HISTORY_TICKERS = {"SKHY"}
+SHORT_HISTORY_TICKERS = {"SKHY", "ANT"}
 
 # Backward compatibility alias
 my_costs = {k: parse_position(v)[0] for k, v in my_portfolio.items()}
@@ -395,11 +396,13 @@ for ticker in tickers:
                 is_oversold = latest_rsi < 32.0
                 
                 if near_support_floor and is_oversold:
-                    quant_note = f"{tag_str}Stop breached at {atr_stop_loss:.2f}, BUT WARNING: testing major support {support_level:.2f} with deeply oversold RSI ({latest_rsi:.1f}). Avoid dumping low; watch for relief bounce to trim into strength."
+                    quant_note = f"{tag_str}Stop {atr_stop_loss:.2f} breached, BUT testing support {support_level:.2f} ({dist_s:.1f}% away) with oversold RSI ({latest_rsi:.1f}). Avoid panic dump; trim into relief bounce."
+                elif has_large_downside_vacuum and is_oversold:
+                    quant_note = f"{tag_str}Stop {atr_stop_loss:.2f} breached. RSI oversold ({latest_rsi:.1f}), BUT still {dist_s:.0f}% above support {support_level:.2f} (room to fall further). Cut loss/de-risk now."
                 elif has_large_downside_vacuum:
-                    quant_note = f"{tag_str}Violated stop {atr_stop_loss:.2f}. CRITICAL WARNING: Free-fall risk with {dist_s:.0f}% room to fall before support {support_level:.2f}. Cut loss/de-risk now to prevent cascade."
+                    quant_note = f"{tag_str}Stop {atr_stop_loss:.2f} breached. CRITICAL: still {dist_s:.0f}% above support {support_level:.2f} (free-fall risk). Cut loss/de-risk now to prevent cascade."
                 elif is_oversold:
-                    quant_note = f"{tag_str}Violated stop {atr_stop_loss:.2f}. WARNING: RSI deeply oversold ({latest_rsi:.1f}). Snapback possible but support {dist_s:.1f}% below; trim into any strength."
+                    quant_note = f"{tag_str}Stop {atr_stop_loss:.2f} breached. RSI oversold ({latest_rsi:.1f}); support is {dist_s:.1f}% lower at {support_level:.2f}. Snapback possible, trim into strength."
                 else:
                     quant_note = f"{tag_str}Violated stop {atr_stop_loss:.2f} / support {support_level:.2f}. Cut loss priority to preserve capital."
                 
@@ -543,10 +546,10 @@ for ticker in tickers:
         data_summary += (
             f"T: {ticker} | Cost: {actual_cost_str} | Price: {latest_close:.2f} | "
             f"Quant_Rec: {quant_rec} | Quant_Trend: {quant_trend} | Divergence: {div_status} | "
-            f"S: {support_level:.2f} | R: {resistance_level:.2f} | Target3R: {target_3r:.2f} (Gain: {r_achieved_str}) | "
+            f"S: {support_level:.2f} (Dist_Support: {dist_s:.1f}%) | R: {resistance_level:.2f} | Target3R: {target_3r:.2f} (Gain: {r_achieved_str}) | "
             f"Stop: {atr_stop_loss:.2f} | POC: {poc_midpoint:.2f} | Squeeze: {squeeze_str} | "
             f"At_Support: {is_at_support} | Bounce_Confirmed: {is_bounce_confirmed} | "
-            f"RSI14: {latest_rsi:.1f} | OBV: {obv_trend} | MACD: {macd_status}\n"
+            f"RSI14: {latest_rsi:.1f} | OBV: {obv_trend} | MACD: {macd_status} | Quant_Note: {quant_note}\n"
         )
         
     except Exception as e:
@@ -568,9 +571,10 @@ CORE MISSION:
    - If testing resistance, state whether it is holding for breakout above $(R+0.01) toward $Target3R.
    - If at support, confirm whether the bounce is validated with risk defended at $Stop.
    - If Sell (Cut Loss):
-     * If price is far above support (dist_s >= 10%): MUST issue a CRITICAL WARNING that price is falling with large room to fall further before support ($S), advising to cut loss/de-risk now to prevent cascade.
-     * If BOTH price is testing Support floor (within 3.5% of $S) AND RSI14 < 32: MUST state 'WARNING: deeply oversold testing major support; avoid panic dump, watch for relief bounce to trim into strength.'
-     * If ONLY RSI14 < 32 but price is NOT near support: state 'Violated stop $Stop. WARNING: RSI deeply oversold (snapback risk); trim into bounce.'
+     * Follow `Quant_Note` and `Dist_Support` strictly!
+     * If `Dist_Support >= 10%`: NEVER say "testing support" or "at major support". Explicitly state that price is still `Dist_Support` above support ($S) with room to drop further, advising to cut loss/de-risk now (even if RSI14 < 32).
+     * ONLY if `Dist_Support <= 3.5%` AND RSI14 < 32: state 'WARNING: deeply oversold testing support $S; avoid panic dump, trim into relief bounce.'
+     * If `3.5% < Dist_Support < 10%` AND RSI14 < 32: state 'Stop $Stop breached. RSI oversold, support $S is Dist_Support below; trim into any bounce.'
      * Otherwise: state clear cut loss risk rationale (e.g. 'Violated stop $Stop. Cut loss priority to preserve capital.').
    - If Sell (Take-Profit), give the clear institutional risk rationale.
 
@@ -765,6 +769,11 @@ with pdf.table(col_widths=column_widths, text_align="LEFT", line_height=4.5, pad
         
         bg_color = (255, 255, 255) if idx % 2 == 0 else (248, 250, 252)
         note_text = str(stock.get("important_note", market_metrics.get("quant_note", "")))
+        # Guardrail: prevent AI from claiming "testing support" when price is >= 10% above support
+        if "cut loss" in rec_status and float(market_metrics.get("dist_s", 0.0)) >= 10.0:
+            lower_note = note_text.lower()
+            if "testing support" in lower_note or "testing major support" in lower_note or "at support" in lower_note:
+                note_text = market_metrics.get("quant_note", note_text)
         row.cell(
             note_text,
             style=FontFace(size_pt=6.5, color=(71, 85, 105), fill_color=bg_color)
