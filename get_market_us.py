@@ -47,7 +47,7 @@ my_portfolio = {
     "GOOG": {"cost": 264.07, "shares": 7.56}, 
     "SNDK": {"cost": 0, "shares": 0}, 
     "ARCC": {"cost": 18.62, "shares": 187.72}, 
-    "LLY":  {"cost": 1255.76, "shares": 2.39}, 
+    "LLY":  {"cost": 0, "shares": 0}, 
     "GEV":  {"cost": 0, "shares": 0}, 
     "DELL": {"cost": 377.12, "shares": 3.97}, 
     "TSM":  {"cost": 0, "shares": 0}, 
@@ -58,7 +58,11 @@ my_portfolio = {
     "DIS":  {"cost": 0, "shares": 0.0},
     "SKHY": {"cost": 141.67, "shares": 17.62},
     "ANT": {"cost": 103.68, "shares": 24.08},
-    "IHAK": {"cost": 72.27, "shares": 48.36}
+    "IHAK": {"cost": 72.27, "shares": 48.36},
+    "VST": {"cost": 136.35, "shares": 3.66},
+    "VLO": {"cost": 343.04, "shares": 1.46},
+    "EQIX": {"cost": 1051.96, "shares": 0.47}
+
 }
 
 # Tickers with short trading history (e.g. recent IPOs/ADRs like SKHY) that need a 30-bar minimum instead of original 200 bars
@@ -244,6 +248,20 @@ for ticker in tickers:
         rsi_series = hist.ta.rsi(length=14)
         latest_rsi = float(rsi_series.iloc[-1]) if (rsi_series is not None and not rsi_series.empty and not pd.isna(rsi_series.iloc[-1])) else 50.0
 
+        # --- DMI / ADX (14-Day Directional Trend Strength) ---
+        dmi_df = hist.ta.adx(length=14)
+        if dmi_df is not None and not dmi_df.empty:
+            adx_col = [c for c in dmi_df.columns if c.startswith("ADX")][0]
+            dmp_col = [c for c in dmi_df.columns if c.startswith("DMP")][0]
+            dmn_col = [c for c in dmi_df.columns if c.startswith("DMN")][0]
+            stock_adx = float(dmi_df[adx_col].iloc[-1]) if not pd.isna(dmi_df[adx_col].iloc[-1]) else 0.0
+            stock_di_plus = float(dmi_df[dmp_col].iloc[-1]) if not pd.isna(dmi_df[dmp_col].iloc[-1]) else 0.0
+            stock_di_minus = float(dmi_df[dmn_col].iloc[-1]) if not pd.isna(dmi_df[dmn_col].iloc[-1]) else 0.0
+        else:
+            stock_adx, stock_di_plus, stock_di_minus = 0.0, 0.0, 0.0
+        is_adx_downtrend = (stock_adx >= 25.0) and (stock_di_minus > stock_di_plus)
+        is_dmi_bearish_building = (stock_adx >= 20.0) and (stock_di_minus > stock_di_plus)
+
         # Cost and Shares validation
         cost_val, shares_val = parse_position(my_portfolio.get(ticker, 0.0))
         is_owned = bool(cost_val and float(cost_val) > 0)
@@ -322,6 +340,8 @@ for ticker in tickers:
 
         ema_series = hist.ta.ema(length=200)
         ema200 = float(ema_series.iloc[-1]) if (ema_series is not None and not ema_series.empty and not pd.isna(ema_series.iloc[-1])) else float(latest_close)
+        ema50_series = hist.ta.ema(length=50)
+        stock_ema50 = float(ema50_series.iloc[-1]) if (ema50_series is not None and not ema50_series.empty and not pd.isna(ema50_series.iloc[-1])) else float(latest_close)
 
         # --- 1. MACD CYCLE INFLECTION PIVOTS ---
         bull_crosses = (macd_line > signal_line) & (macd_line.shift(1) <= signal_line.shift(1))
@@ -433,6 +453,8 @@ for ticker in tickers:
             tags.append(f"[{div_status}]")
         if is_squeezed:
             tags.append("[Squeeze Active]")
+        if is_dmi_bearish_building and latest_close < ema200:
+            tags.append(f"[DMI Bearish: ADX {stock_adx:.1f}]")
         tag_str = " ".join(tags) + (" " if tags else "")
 
         pnl_pct = ((latest_close - float(cost_val)) / float(cost_val) * 100) if is_owned else 0.0
@@ -462,6 +484,12 @@ for ticker in tickers:
                     quant_note = f"{tag_str}Stop {atr_stop_loss:.2f} breached. RSI oversold ({latest_rsi:.1f}); support is {dist_s:.1f}% lower at {support_level:.2f}. Snapback possible, trim into strength."
                 else:
                     quant_note = f"{tag_str}Violated stop {atr_stop_loss:.2f} / support {support_level:.2f}. Cut loss priority to preserve capital."
+
+            # 1b. Confirmed ADX Downtrend Breakdown (ADX >= 25, -DI > +DI, below 200-EMA, Bearish MACD)
+            elif is_adx_downtrend and (latest_close < ema200) and ("Bearish" in macd_status):
+                quant_rec = "Sell (Cut Loss)"
+                quant_trend = "Bearish"
+                quant_note = f"{tag_str}ADX Downtrend Breakdown (ADX {stock_adx:.1f}, -DI {stock_di_minus:.1f} > +DI {stock_di_plus:.1f}) below 200-EMA & bearish MACD. Exit to preserve capital."
                 
             # 2. 3.0:1 Mathematical Profit Target Achieved
             elif latest_close >= target_3r:
@@ -476,10 +504,16 @@ for ticker in tickers:
                 quant_trend = "Bearish"
                 div_reason = f" ({', '.join(bear_div_desc)})" if bear_div_desc else ""
                 quant_note = f"{tag_str}Bearish divergence{div_reason} in green position (+{pnl_pct:.1f}%). Lock in profits before momentum rolls over."
+
+            # 3b. Momentum & 50-EMA Breakdown in Profitable Runner (+5% or higher)
+            elif pnl_pct >= 5.0 and obv_trend == "Falling" and ("Bearish" in macd_status) and (latest_close < stock_ema50):
+                quant_rec = "Sell (Take-Profit)"
+                quant_trend = trend
+                quant_note = f"{tag_str}Momentum breakdown below 50-EMA ({stock_ema50:.2f}) with falling OBV & bearish MACD (+{pnl_pct:.1f}% P&L). Lock in profit."
                 
             # 4. Profitable Runner (+5% or higher)
             elif pnl_pct >= 5.0:
-                quant_trend = "Bullish"
+                quant_trend = trend
                 if latest_close >= (resistance_level * 0.985):
                     quant_rec = "Hold (Accumulate)" if (latest_close >= resistance_level and (obv_trend == "Rising" or obv_5d_trend == "Rising")) else "Hold"
                     quant_note = f"{tag_str}Leading runner (+{pnl_pct:.1f}%); presses resistance {resistance_level:.2f} ({dist_r:.1f}% away). Hold for expansion toward target {target_3r:.2f}."
@@ -530,6 +564,10 @@ for ticker in tickers:
                 quant_rec = "Watch"
                 quant_trend = "Bearish"
                 quant_note = f"{tag_str}Trading below support {support_level:.2f}. Breakdown phase with {obv_trend.lower()} volume; await basing before considering entry."
+            elif is_adx_downtrend:
+                quant_rec = "Watch"
+                quant_trend = "Bearish"
+                quant_note = f"{tag_str}Strong ADX downtrend (ADX {stock_adx:.1f}, -DI {stock_di_minus:.1f} > +DI {stock_di_plus:.1f}). Wait for selling pressure to exhaust before buying."
             elif is_at_support:
                 if is_bounce_confirmed:
                     quant_rec = "Buy"
@@ -608,7 +646,8 @@ for ticker in tickers:
             f"S: {support_level:.2f} (Dist_Support: {dist_s:.1f}%) | R: {resistance_level:.2f} | Target3R: {target_3r:.2f} (Gain: {r_achieved_str}) | "
             f"Stop: {atr_stop_loss:.2f} | POC: {poc_midpoint:.2f} | Squeeze: {squeeze_str} | "
             f"At_Support: {is_at_support} | Bounce_Confirmed: {is_bounce_confirmed} | "
-            f"RSI14: {latest_rsi:.1f} | OBV: {obv_trend} | MACD: {macd_status} | Quant_Note: {quant_note}\n"
+            f"RSI14: {latest_rsi:.1f} | OBV: {obv_trend} | MACD: {macd_status} | "
+            f"DMI: ADX={stock_adx:.1f} (+DI={stock_di_plus:.1f}/-DI={stock_di_minus:.1f}) | Quant_Note: {quant_note}\n"
         )
         
     except Exception as e:
