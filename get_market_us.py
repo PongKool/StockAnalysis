@@ -104,7 +104,7 @@ class StockAnalysisSchema(BaseModel):
     macd_status: str = Field(description="MACD crossover/territory state.")
     trend: str = Field(description="Bullish/Bearish/Sideways")
     recommendation: str = Field(description="Buy/Watch/Hold/Hold (Accumulate)/Sell (Take-Profit)/Sell (Cut Loss)")
-    important_note: str = Field(description="Crisp institutional technical justification strictly under 45 words.")
+    important_note: str = Field(description="Crisp institutional technical justification strictly under 65 words.")
 
 class StockAnalysisList(BaseModel):
     analyses: list[StockAnalysisSchema]
@@ -628,6 +628,7 @@ for ticker in tickers:
             "is_oversold": is_oversold if 'is_oversold' in locals() else False,
             "divergence": div_status,
             "xd_tag": xd_tag,
+            "dmi_tag": f"[DMI Bearish: ADX {stock_adx:.1f}]" if (is_dmi_bearish_building and latest_close < ema200) else "",
             "is_owned": is_owned
         }
         
@@ -662,9 +663,10 @@ You are given both the raw market metrics and the pre-computed recommendations g
 
 CORE MISSION:
 1. **Strict Recommendation Alignment:** Maintain perfect alignment with the quantitative engine's signal (`Quant_Rec` and `Quant_Trend`). For unowned watchlist stocks (Cost: N/A), recommendations must strictly be 'Buy' or 'Watch' (never 'Hold' or 'Sell'). For owned portfolio stocks, recommendations can be 'Buy', 'Hold', 'Hold (Accumulate)', or 'Sell (Cut Loss)'/'Sell (Take-Profit)'. The mathematical edge of this portfolio relies on discipline (4.25x ATR stops, 3.0:1 profit targets, and confirmed bounces yielding a 68.1% win rate and 0.69 Sharpe).
-2. **Institutional Technical Justification (`important_note`):** Craft a crisp, high-density justification strictly under 45 words for each stock.
+2. **Institutional Technical Justification (`important_note`):** Craft a crisp, high-density justification strictly under 65 words for each stock.
    - If [Bullish Divergence] or [Bearish Divergence] is active, MUST explicitly state `[Bullish Divergence]` or `[Bearish Divergence]` at the very start of the note.
    - If `Quant_Note` includes `[XD -...]`, MUST explicitly state `[XD -...]` (ex-dividend adjustment) at the start of the note.
+   - If `Quant_Note` includes `[DMI Bearish: ADX ...]`, MUST explicitly state `[DMI Bearish: ADX ...]` in the note.
    - Explicitly cite key price milestones: Support ($S), Resistance ($R), 3.0:1 Target ($Target3R), or Stop ($Stop).
    - If [Squeeze Active], mention that volatility squeeze expansion is imminent.
    - If testing resistance, state whether it is holding for breakout above $(R+0.01) toward $Target3R.
@@ -679,7 +681,7 @@ CORE MISSION:
 
 CRITICAL FORMATTING:
 - Write strictly in plain text. Do NOT use markdown asterisks (** or *), quotes, or code backticks inside the text.
-- Each 'important_note' must be under 45 words so it fits cleanly within the PDF table layout.
+- Each 'important_note' must be under 65 words so it fits cleanly within the PDF table layout.
 
 Stocks to analyze: {', '.join(tickers)}
 Market Context & Quant Signals:
@@ -873,10 +875,13 @@ with pdf.table(col_widths=column_widths, text_align="LEFT", line_height=4.5, pad
             lower_note = note_text.lower()
             if "testing support" in lower_note or "testing major support" in lower_note or "at support" in lower_note:
                 note_text = market_metrics.get("quant_note", note_text)
-        # Guardrail: always preserve [XD -...] tag in the PDF note when active
+        # Guardrail: always preserve [XD -...] and [DMI Bearish: ADX ...] tags in the PDF note when active
         xd_tag_val = market_metrics.get("xd_tag", "")
         if xd_tag_val and "xd" not in note_text.lower():
             note_text = f"{xd_tag_val} {note_text}"
+        dmi_tag_val = market_metrics.get("dmi_tag", "")
+        if dmi_tag_val and "adx" not in note_text.lower():
+            note_text = f"{dmi_tag_val} {note_text}"
         row.cell(
             note_text,
             style=FontFace(size_pt=6.5, color=(71, 85, 105), fill_color=bg_color)
