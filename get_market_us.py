@@ -260,7 +260,6 @@ for ticker in tickers:
         else:
             stock_adx, stock_di_plus, stock_di_minus = 0.0, 0.0, 0.0
         is_adx_downtrend = (stock_adx >= 25.0) and (stock_di_minus > stock_di_plus)
-        is_dmi_bearish_building = (stock_adx >= 20.0) and (stock_di_minus > stock_di_plus)
 
         # Cost and Shares validation
         cost_val, shares_val = parse_position(my_portfolio.get(ticker, 0.0))
@@ -453,8 +452,6 @@ for ticker in tickers:
             tags.append(f"[{div_status}]")
         if is_squeezed:
             tags.append("[Squeeze Active]")
-        if is_dmi_bearish_building and latest_close < ema200:
-            tags.append(f"[DMI Bearish: ADX {stock_adx:.1f}]")
         tag_str = " ".join(tags) + (" " if tags else "")
 
         pnl_pct = ((latest_close - float(cost_val)) / float(cost_val) * 100) if is_owned else 0.0
@@ -628,7 +625,7 @@ for ticker in tickers:
             "is_oversold": is_oversold if 'is_oversold' in locals() else False,
             "divergence": div_status,
             "xd_tag": xd_tag,
-            "dmi_tag": f"[DMI Bearish: ADX {stock_adx:.1f}]" if (is_dmi_bearish_building and latest_close < ema200) else "",
+            "dmi_summary": f"ADX {stock_adx:.1f} ({'=' if abs(stock_di_plus - stock_di_minus) < 0.05 else ('+DI' if stock_di_plus > stock_di_minus else '-DI')})",
             "is_owned": is_owned
         }
         
@@ -666,7 +663,6 @@ CORE MISSION:
 2. **Institutional Technical Justification (`important_note`):** Craft a crisp, high-density justification strictly under 65 words for each stock.
    - If [Bullish Divergence] or [Bearish Divergence] is active, MUST explicitly state `[Bullish Divergence]` or `[Bearish Divergence]` at the very start of the note.
    - If `Quant_Note` includes `[XD -...]`, MUST explicitly state `[XD -...]` (ex-dividend adjustment) at the start of the note.
-   - If `Quant_Note` includes `[DMI Bearish: ADX ...]`, MUST explicitly state `[DMI Bearish: ADX ...]` in the note.
    - Explicitly cite key price milestones: Support ($S), Resistance ($R), 3.0:1 Target ($Target3R), or Stop ($Stop).
    - If [Squeeze Active], mention that volatility squeeze expansion is imminent.
    - If testing resistance, state whether it is holding for breakout above $(R+0.01) toward $Target3R.
@@ -794,14 +790,14 @@ pdf = CorporatePDF(current_adx, ema20, ema50, qqq_latest_close, token_cost_displ
 pdf.add_page()
 
 # Table dimensions: sum = 190 mm (fits within A4 margins)
-column_widths = (12, 13, 13, 13, 13, 13, 12, 16, 13, 13, 59)
+column_widths = (12, 13, 13, 13, 13, 13, 15, 16, 13, 13, 56)
 with pdf.table(col_widths=column_widths, text_align="LEFT", line_height=4.5, padding=2, outer_border_width=0.5) as table:
     pdf.set_font("Helvetica", "B", 7)
     pdf.set_text_color(255, 255, 255)
     pdf.set_fill_color(30, 41, 59)
     
     header_row = table.row()
-    headers = ["Ticker", "Cost", "Price", "Support", "Resist", "ATR Stop", "OBV14", "MACD", "Trend21", "Rec.", "Institutional Synthesis"]
+    headers = ["Ticker", "Cost", "Price", "Support", "Resist", "ATR Stop", "OBV14 / DMI", "MACD", "Trend21", "Rec.", "Institutional Synthesis"]
     for header_title in headers:
         header_row.cell(header_title)
         
@@ -843,7 +839,9 @@ with pdf.table(col_widths=column_widths, text_align="LEFT", line_height=4.5, pad
         row.cell(market_metrics["support"])
         row.cell(market_metrics["resistance"])
         row.cell(market_metrics["atr_stop"])
-        row.cell(str(stock.get("obv_status", "")))
+        obv_val = market_metrics.get("obv_status", str(stock.get("obv_status", "")))
+        dmi_val = market_metrics.get("dmi_summary", "")
+        row.cell(f"{obv_val}\n{dmi_val}" if dmi_val else obv_val)
         row.cell(str(stock.get("macd_status", "")))
         
         # Trend Color
@@ -875,13 +873,10 @@ with pdf.table(col_widths=column_widths, text_align="LEFT", line_height=4.5, pad
             lower_note = note_text.lower()
             if "testing support" in lower_note or "testing major support" in lower_note or "at support" in lower_note:
                 note_text = market_metrics.get("quant_note", note_text)
-        # Guardrail: always preserve [XD -...] and [DMI Bearish: ADX ...] tags in the PDF note when active
+        # Guardrail: always preserve [XD -...] tag in the PDF note when active
         xd_tag_val = market_metrics.get("xd_tag", "")
         if xd_tag_val and "xd" not in note_text.lower():
             note_text = f"{xd_tag_val} {note_text}"
-        dmi_tag_val = market_metrics.get("dmi_tag", "")
-        if dmi_tag_val and "adx" not in note_text.lower():
-            note_text = f"{dmi_tag_val} {note_text}"
         row.cell(
             note_text,
             style=FontFace(size_pt=6.5, color=(71, 85, 105), fill_color=bg_color)
