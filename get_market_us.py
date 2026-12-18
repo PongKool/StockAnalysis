@@ -146,6 +146,87 @@ except Exception as e:
 # ==============================================================================
 # 4. QUANTITATIVE DECISION ENGINE (+224.39% Backtested Strategy)
 # ==============================================================================
+def compute_sr_levels(df_slice):
+    """Compute hybrid POC / Bollinger Band / MACD Support & Resistance for a history slice."""
+    ref_close = float(df_slice['Close'].iloc[-1])
+    hl = df_slice['High'] - df_slice['Low']
+    hc = (df_slice['High'] - df_slice['Close'].shift()).abs()
+    lc = (df_slice['Low'] - df_slice['Close'].shift()).abs()
+    tr_s = pd.concat([hl, hc, lc], axis=1).max(axis=1)
+    atr_s = float(tr_s.ewm(alpha=1/14, adjust=False).mean().iloc[-1])
+
+    e12 = df_slice['Close'].ewm(span=12, adjust=False).mean()
+    e26 = df_slice['Close'].ewm(span=26, adjust=False).mean()
+    m_line = e12 - e26
+    s_line = m_line.ewm(span=9, adjust=False).mean()
+
+    bb = df_slice.ta.bbands(length=20, std=2)
+    l_col = [c for c in bb.columns if c.startswith('BBL')][0]
+    u_col = [c for c in bb.columns if c.startswith('BBU')][0]
+    w_col = [c for c in bb.columns if c.startswith('BBB')][0]
+
+    bb_l = float(bb[l_col].iloc[-1])
+    bb_u = float(bb[u_col].iloc[-1])
+    bb_bw = float(bb[w_col].iloc[-1])
+    squeezed = bb_bw < 5.0
+    sq_str = "Squeeze Active (Expansion Imminent)" if squeezed else "Normal Volatility"
+
+    p_win = 50 if squeezed else 21
+    h_win = df_slice.tail(p_win).copy()
+    min_p, max_p = h_win['Low'].min(), h_win['High'].max()
+    bins_p = np.linspace(min_p, max_p, 51)
+    bin_vol = np.zeros(len(bins_p) - 1)
+    for _, r_row in h_win.iterrows():
+        dl, dh, dv = r_row['Low'], r_row['High'], r_row['Volume']
+        sl = np.linspace(dl, dh, 15) if dh != dl else np.array([dl])
+        vps = dv / len(sl)
+        for pp in sl:
+            b_i = max(0, min(np.digitize(pp, bins_p) - 1, len(bin_vol) - 1))
+            bin_vol[b_i] += vps
+    p_idx = np.argmax(bin_vol)
+    poc_mid = float((bins_p[p_idx] + bins_p[p_idx + 1]) / 2)
+
+    b_cross = (m_line > s_line) & (m_line.shift(1) <= s_line.shift(1))
+    br_cross = (m_line < s_line) & (m_line.shift(1) >= s_line.shift(1))
+    b_idxs = df_slice.index[b_cross].tolist()
+    br_idxs = df_slice.index[br_cross].tolist()
+
+    m_sup = np.nan
+    for b_idx in reversed(b_idxs):
+        pos = df_slice.index.get_loc(b_idx)
+        c_low = float(df_slice['Low'].iloc[max(0, pos - 20) : pos + 2].min())
+        if c_low < ref_close:
+            m_sup = c_low
+            break
+    if np.isnan(m_sup):
+        m_sup = float(ref_close - (2.0 * atr_s))
+
+    m_res = np.nan
+    for br_idx in reversed(br_idxs):
+        pos = df_slice.index.get_loc(br_idx)
+        c_high = float(df_slice['High'].iloc[max(0, pos - 20) : pos + 2].max())
+        if c_high > ref_close:
+            m_res = c_high
+            break
+    if np.isnan(m_res):
+        m_res = float(ref_close + (2.0 * atr_s))
+
+    min_prox = max(1.0 * atr_s, ref_close * 0.02)
+    max_prox = 3.0 * atr_s
+
+    v_sups = [x for x in (poc_mid, bb_l) if (x < ref_close) and (min_prox <= (ref_close - x) <= max_prox)]
+    sup_lvl = float(max(v_sups)) if v_sups else float(m_sup)
+
+    v_ress = [x for x in (poc_mid, bb_u) if (x > ref_close) and (min_prox <= (x - ref_close) <= max_prox)]
+    res_lvl = float(min(v_ress)) if v_ress else float(m_res)
+
+    if (res_lvl - sup_lvl) < (2.0 * atr_s):
+        sup_lvl, res_lvl = float(m_sup), float(m_res)
+    if (res_lvl - sup_lvl) < (2.0 * atr_s):
+        sup_lvl, res_lvl = float(ref_close - (2.0 * atr_s)), float(ref_close + (2.0 * atr_s))
+
+    return sup_lvl, res_lvl, poc_mid, sq_str, squeezed
+
 calculated_market_data = {}
 quant_decision_data = []
 data_summary = f"GLOBAL TECH REGIME (QQQ): {tech_market_regime}\n"
@@ -305,113 +386,17 @@ for ticker in tickers:
             div_status = "None"
             div_prefix = ""
 
-        # --- BOLLINGER BANDS & SQUEEZE LOOKBACK ---
-        bbands = hist.ta.bbands(length=20, std=2)
-        lower_col = [c for c in bbands.columns if c.startswith('BBL')][0]
-        upper_col = [c for c in bbands.columns if c.startswith('BBU')][0]
-        width_col = [c for c in bbands.columns if c.startswith('BBB')][0]
-        
-        bb_lower = float(bbands[lower_col].iloc[-1])
-        bb_upper = float(bbands[upper_col].iloc[-1])
-        bb_bandwidth = float(bbands[width_col].iloc[-1])
-        is_squeezed = bb_bandwidth < 5.0
-        squeeze_str = "Squeeze Active (Expansion Imminent)" if is_squeezed else "Normal Volatility"
-        
-        # Dynamic lookback window
-        profile_window = 50 if is_squeezed else 21
-        hist_window = hist.tail(profile_window).copy()
-        
-        # Volume Profile Point of Control (POC)
-        min_price = hist_window['Low'].min()
-        max_price = hist_window['High'].max()
-        bins = np.linspace(min_price, max_price, 51)
-        bin_volume = np.zeros(len(bins) - 1)
-        
-        for _, row in hist_window.iterrows():
-            d_low, d_high, d_vol = row['Low'], row['High'], row['Volume']
-            slices = np.linspace(d_low, d_high, 15) if d_high != d_low else np.array([d_low])
-            vol_per_slice = d_vol / len(slices)
-            for price_point in slices:
-                idx = max(0, min(np.digitize(price_point, bins) - 1, len(bin_volume) - 1))
-                bin_volume[idx] += vol_per_slice
+        # --- HYBRID SUPPORT & RESISTANCE (Today + Prior-Bar Levels for True Breakouts/Breakdowns) ---
+        support_level, resistance_level, poc_midpoint, squeeze_str, is_squeezed = compute_sr_levels(hist)
+        prev_support_level, prev_resistance_level, _, _, _ = compute_sr_levels(hist.iloc[:-1])
 
-        poc_idx = np.argmax(bin_volume)
-        poc_midpoint = float((bins[poc_idx] + bins[poc_idx + 1]) / 2)
+        is_breakout = (latest_close > prev_resistance_level)
+        is_support_breakdown = (latest_close < (prev_support_level * 0.98))
 
         ema_series = hist.ta.ema(length=200)
         ema200 = float(ema_series.iloc[-1]) if (ema_series is not None and not ema_series.empty and not pd.isna(ema_series.iloc[-1])) else float(latest_close)
         ema50_series = hist.ta.ema(length=50)
         stock_ema50 = float(ema50_series.iloc[-1]) if (ema50_series is not None and not ema50_series.empty and not pd.isna(ema50_series.iloc[-1])) else float(latest_close)
-
-        # --- 1. MACD CYCLE INFLECTION PIVOTS ---
-        bull_crosses = (macd_line > signal_line) & (macd_line.shift(1) <= signal_line.shift(1))
-        bear_crosses = (macd_line < signal_line) & (macd_line.shift(1) >= signal_line.shift(1))
-        bull_indices = hist.index[bull_crosses].tolist()
-        bear_indices = hist.index[bear_crosses].tolist()
-
-        # MACD Support: Lowest price just before MACD crossed up (< latest_close)
-        macd_support = np.nan
-        for b_idx in reversed(bull_indices):
-            pos = hist.index.get_loc(b_idx)
-            start_p = max(0, pos - 20)
-            cand_low = float(hist['Low'].iloc[start_p : pos + 2].min())
-            if cand_low < latest_close:
-                macd_support = cand_low
-                break
-        if np.isnan(macd_support):
-            macd_support = float(latest_close - (2.0 * atr))
-
-        # MACD Resistance: Highest price just before MACD crossed down (> latest_close)
-        macd_resistance = np.nan
-        for br_idx in reversed(bear_indices):
-            pos = hist.index.get_loc(br_idx)
-            start_p = max(0, pos - 20)
-            cand_high = float(hist['High'].iloc[start_p : pos + 2].max())
-            if cand_high > latest_close:
-                macd_resistance = cand_high
-                break
-        if np.isnan(macd_resistance):
-            macd_resistance = float(latest_close + (2.0 * atr))
-
-        # --- 2. HYBRID SUPPORT & RESISTANCE (POC / BB with MACD Fallback) ---
-        # Disqualify POC/BB candidate if too close (< 1.0x ATR or < 2% of price)
-        # or too far/blown-out (> 3.0x ATR from price)
-        min_proximity = max(1.0 * atr, latest_close * 0.02)
-        max_proximity = 3.0 * atr
-
-        # Support candidates: POC and Lower Bollinger Band
-        valid_supports = []
-        if (poc_midpoint < latest_close) and (min_proximity <= (latest_close - poc_midpoint) <= max_proximity):
-            valid_supports.append(poc_midpoint)
-        if (bb_lower < latest_close) and (min_proximity <= (latest_close - bb_lower) <= max_proximity):
-            valid_supports.append(bb_lower)
-
-        if valid_supports:
-            support_level = float(max(valid_supports))
-        else:
-            support_level = float(macd_support)
-
-        # Resistance candidates: POC and Upper Bollinger Band
-        valid_resistances = []
-        if (poc_midpoint > latest_close) and (min_proximity <= (poc_midpoint - latest_close) <= max_proximity):
-            valid_resistances.append(poc_midpoint)
-        if (bb_upper > latest_close) and (min_proximity <= (bb_upper - latest_close) <= max_proximity):
-            valid_resistances.append(bb_upper)
-
-        if valid_resistances:
-            resistance_level = float(min(valid_resistances))
-        else:
-            resistance_level = float(macd_resistance)
-
-        # Channel Guardrail: if resulting channel is too narrow (< 2.0x ATR), expand using MACD pivots
-        if (resistance_level - support_level) < (2.0 * atr):
-            support_level = float(macd_support)
-            resistance_level = float(macd_resistance)
-
-        # Minimum Channel Guardrail (Minimum 2.0x ATR width safety floor)
-        if (resistance_level - support_level) < (2.0 * atr):
-            support_level = float(latest_close - (2.0 * atr))
-            resistance_level = float(latest_close + (2.0 * atr))
 
         # --- 3.0:1 MATHEMATICAL PROFIT TARGET & STOP LOSS (From Backtest Engine) ---
         entry_ref = float(cost_val) if is_owned else latest_close
@@ -419,12 +404,12 @@ for ticker in tickers:
             atr_stop_loss = float(entry_ref - (4.25 * atr))
             initial_risk = max(entry_ref - atr_stop_loss, 1.5 * atr)
             target_3r = float(entry_ref + (3.0 * initial_risk))
-            is_stop_breached = (latest_close <= atr_stop_loss) or (latest_close < (support_level * 0.98))
+            is_stop_breached = (latest_close <= atr_stop_loss) or is_support_breakdown
         else:
             atr_stop_loss = float(latest_close - (4.25 * atr))
             initial_risk = max(latest_close - support_level, 1.5 * atr)
             target_3r = float(latest_close + (3.0 * initial_risk))
-            is_stop_breached = latest_close < (support_level * 0.98)
+            is_stop_breached = is_support_breakdown
 
         r_achieved = ((latest_close - entry_ref) / initial_risk) if is_owned else 0.0
         r_achieved_str = f"{r_achieved:.1f}R" if is_owned else "New Trade"
@@ -434,7 +419,9 @@ for ticker in tickers:
         support_buffer = support_level * 0.020
         
         yesterday_close = hist['Close'].iloc[-2]
-        is_at_support = risk_distance <= support_buffer
+        is_at_prev_support = (prev_support_level * 0.985) <= latest_close <= (prev_support_level * 1.025)
+        is_at_support = (risk_distance <= support_buffer) or is_at_prev_support
+        tested_support_level = prev_support_level if (is_at_prev_support and not (risk_distance <= support_buffer)) else support_level
         is_bounce_confirmed = is_at_support and (obv_trend == "Rising" or obv_5d_trend == "Rising" or latest_close >= yesterday_close)
 
         # Baseline Trend Determination
@@ -510,8 +497,11 @@ for ticker in tickers:
             # 4. Profitable Runner (+5% or higher)
             elif pnl_pct >= 5.0:
                 quant_trend = trend
-                if latest_close >= (resistance_level * 0.985):
-                    quant_rec = "Hold (Accumulate)" if (latest_close >= resistance_level and (obv_trend == "Rising" or obv_5d_trend == "Rising")) else "Hold"
+                if is_breakout and (obv_trend == "Rising" or obv_5d_trend == "Rising"):
+                    quant_rec = "Hold (Accumulate)"
+                    quant_note = f"{tag_str}Leading runner (+{pnl_pct:.1f}%) broke above prior resistance {prev_resistance_level:.2f}. Accumulate toward target {target_3r:.2f}."
+                elif latest_close >= (resistance_level * 0.985):
+                    quant_rec = "Hold"
                     quant_note = f"{tag_str}Leading runner (+{pnl_pct:.1f}%); presses resistance {resistance_level:.2f} ({dist_r:.1f}% away). Hold for expansion toward target {target_3r:.2f}."
                 else:
                     quant_rec = "Hold"
@@ -528,24 +518,23 @@ for ticker in tickers:
                 
             # 6. Near Breakeven Range (-5% to +5%)
             else:
-                if latest_close >= (resistance_level * 0.985):
-                    if latest_close >= resistance_level and (obv_trend == "Rising" or obv_5d_trend == "Rising"):
-                        quant_rec = "Hold (Accumulate)"
-                        quant_trend = "Bullish"
-                        quant_note = f"{tag_str}Breakout above {resistance_level:.2f} (+{p_chg_div:+.1f}% 14d). Accumulate for run toward 3:1 target {target_3r:.2f}."
-                    else:
-                        quant_rec = "Hold"
-                        quant_trend = "Bullish"
-                        quant_note = f"{tag_str}Near breakeven ({pnl_pct:+.1f}%); testing ceiling {resistance_level:.2f} ({dist_r:.1f}% away). Watch breakout above {resistance_level + 0.01:.2f}."
+                if is_breakout and (obv_trend == "Rising" or obv_5d_trend == "Rising"):
+                    quant_rec = "Hold (Accumulate)"
+                    quant_trend = "Bullish"
+                    quant_note = f"{tag_str}Breakout above prior resistance {prev_resistance_level:.2f} (+{p_chg_div:+.1f}% 14d). Accumulate for run toward 3:1 target {target_3r:.2f}."
+                elif latest_close >= (resistance_level * 0.985):
+                    quant_rec = "Hold"
+                    quant_trend = "Bullish"
+                    quant_note = f"{tag_str}Near breakeven ({pnl_pct:+.1f}%); testing ceiling {resistance_level:.2f} ({dist_r:.1f}% away). Watch breakout above {resistance_level + 0.01:.2f}."
                 elif is_at_support:
                     if is_bounce_confirmed:
                         quant_rec = "Hold (Accumulate)"
                         quant_trend = "Bullish"
-                        quant_note = f"{tag_str}Support bounce confirmed at {support_level:.2f} with {obv_trend.lower()} OBV. Safe to add shares with stop {atr_stop_loss:.2f}."
+                        quant_note = f"{tag_str}Support bounce confirmed at {tested_support_level:.2f} with {obv_trend.lower()} OBV. Safe to add shares with stop {atr_stop_loss:.2f}."
                     else:
                         quant_rec = "Hold"
                         quant_trend = "Sideways"
-                        quant_note = f"{tag_str}Testing support cushion {support_level:.2f}; awaiting green candle. Risk guarded at stop {atr_stop_loss:.2f}."
+                        quant_note = f"{tag_str}Testing support cushion {tested_support_level:.2f}; awaiting green candle. Risk guarded at stop {atr_stop_loss:.2f}."
                 elif (reward_distance / max(risk_distance, 0.01)) >= 3.0 and obv_trend == "Rising":
                     quant_rec = "Hold (Accumulate)"
                     quant_trend = "Bullish"
@@ -568,20 +557,19 @@ for ticker in tickers:
                 if is_bounce_confirmed:
                     quant_rec = "Buy"
                     quant_trend = "Bullish"
-                    quant_note = f"{tag_str}Confirmed bounce at support floor {support_level:.2f} with {obv_trend.lower()} OBV. Prime entry window; risk defended at stop {atr_stop_loss:.2f}."
+                    quant_note = f"{tag_str}Confirmed bounce at support floor {tested_support_level:.2f} with {obv_trend.lower()} OBV. Prime entry window; risk defended at stop {atr_stop_loss:.2f}."
                 else:
                     quant_rec = "Watch"
                     quant_trend = "Sideways"
-                    quant_note = f"{tag_str}Testing support cushion {support_level:.2f}. Await green turn or volume expansion before entering; stop at {atr_stop_loss:.2f}."
+                    quant_note = f"{tag_str}Testing support cushion {tested_support_level:.2f}. Await green turn or volume expansion before entering; stop at {atr_stop_loss:.2f}."
+            elif is_breakout and (obv_trend == "Rising" or obv_5d_trend == "Rising"):
+                quant_rec = "Buy"
+                quant_trend = "Bullish"
+                quant_note = f"{tag_str}Clean breakout above prior resistance {prev_resistance_level:.2f} (+{p_chg_div:+.1f}% 14d). Momentum entry active toward target {target_3r:.2f}."
             elif latest_close >= (resistance_level * 0.985):
-                if latest_close >= resistance_level and (obv_trend == "Rising" or obv_5d_trend == "Rising"):
-                    quant_rec = "Buy"
-                    quant_trend = "Bullish"
-                    quant_note = f"{tag_str}Clean breakout above {resistance_level:.2f} (+{p_chg_div:+.1f}% 14d). Momentum entry active toward target {target_3r:.2f}."
-                else:
-                    quant_rec = "Watch"
-                    quant_trend = "Bullish"
-                    quant_note = f"{tag_str}Knocking on ceiling {resistance_level:.2f} ({dist_r:.1f}% away) with {obv_trend.lower()} OBV. Watch for daily close above {resistance_level + 0.01:.2f}."
+                quant_rec = "Watch"
+                quant_trend = "Bullish"
+                quant_note = f"{tag_str}Knocking on ceiling {resistance_level:.2f} ({dist_r:.1f}% away) with {obv_trend.lower()} OBV. Watch for daily close above {resistance_level + 0.01:.2f}."
             elif (reward_distance / max(risk_distance, 0.01)) >= 3.0 and obv_trend == "Rising":
                 quant_rec = "Buy"
                 quant_trend = "Bullish"
