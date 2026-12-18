@@ -53,7 +53,6 @@ my_portfolio = {
     "TSM":  {"cost": 0, "shares": 0}, 
     "PLTR": {"cost": 0, "shares": 0}, 
     "ASML": {"cost": 0, "shares": 0},
-    "VST":  {"cost": 0, "shares": 0},
     "MA":   {"cost": 0, "shares": 0},
     "DIS":  {"cost": 0, "shares": 0.0},
     "SKHY": {"cost": 141.67, "shares": 17.62},
@@ -160,12 +159,14 @@ for ticker in tickers:
         else:
             hist = yf.Ticker(ticker).history(period="1y", auto_adjust=True)
             
-        # Original 200 bars for mature stocks; 30 bars only for stocks that need it (e.g. SKHY)
-        min_bars = 30 if ticker in SHORT_HISTORY_TICKERS else 200
-        if hist.empty or len(hist) < min_bars:
+        if hist.empty:
             continue
-            
         hist = hist.dropna(subset=['Close'])
+
+        # Original 200 bars for mature stocks; 30 bars only for stocks that need it (e.g. SKHY, ANT)
+        min_bars = 30 if ticker in SHORT_HISTORY_TICKERS else 200
+        if len(hist) < min_bars:
+            continue
 
         # --- EX-DIVIDEND (XD) ADJUSTMENT GUARD (All Stocks + ETF Overrides) ---
         xd_tag = ""
@@ -458,18 +459,16 @@ for ticker in tickers:
         dist_r = max(0.0, ((resistance_level - latest_close) / latest_close) * 100)
         dist_s = max(0.0, ((latest_close - support_level) / latest_close) * 100)
 
+        # Reset per-ticker risk flags every iteration (prevents stale leaks across tickers)
+        near_support_floor = (support_level * 0.985) <= latest_close <= (support_level * 1.035)
+        has_large_downside_vacuum = dist_s >= 10.0
+        is_oversold = latest_rsi < 32.0
+
         if is_owned:
             # 1. Hard Volatility Stop Loss or Technical Breakdown
             if is_stop_breached:
                 quant_rec = "Sell (Cut Loss)"
                 quant_trend = "Bearish"
-                
-                # Check for Support Proximity vs Downside Trapdoor
-                # Case A: Price is right at the support floor (within 3.5%) AND deeply oversold (RSI < 32)
-                near_support_floor = (support_level * 0.985) <= latest_close <= (support_level * 1.035)
-                # Case B: Price broke stop but is still far above support (> 10% room to fall)
-                has_large_downside_vacuum = dist_s >= 10.0
-                is_oversold = latest_rsi < 32.0
                 
                 if near_support_floor and is_oversold:
                     quant_note = f"{tag_str}Stop {atr_stop_loss:.2f} breached, BUT testing support {support_level:.2f} ({dist_s:.1f}% away) with oversold RSI ({latest_rsi:.1f}). Avoid panic dump; trim into relief bounce."
@@ -619,10 +618,10 @@ for ticker in tickers:
             "obv_status": obv_trend,
             "macd_status": macd_status,
             "rsi": f"{latest_rsi:.1f}",
-            "near_support_floor": near_support_floor if 'near_support_floor' in locals() else False,
-            "has_large_downside_vacuum": has_large_downside_vacuum if 'has_large_downside_vacuum' in locals() else False,
+            "near_support_floor": near_support_floor,
+            "has_large_downside_vacuum": has_large_downside_vacuum,
             "dist_s": dist_s,
-            "is_oversold": is_oversold if 'is_oversold' in locals() else False,
+            "is_oversold": is_oversold,
             "divergence": div_status,
             "xd_tag": xd_tag,
             "dmi_summary": f"ADX {stock_adx:.1f} ({'=' if abs(stock_di_plus - stock_di_minus) < 0.05 else ('+DI' if stock_di_plus > stock_di_minus else '-DI')})",
@@ -797,7 +796,7 @@ with pdf.table(col_widths=column_widths, text_align="LEFT", line_height=4.5, pad
     pdf.set_fill_color(30, 41, 59)
     
     header_row = table.row()
-    headers = ["Ticker", "Cost", "Price", "Support", "Resist", "ATR Stop", "OBV14 / DMI", "MACD", "Trend21", "Rec.", "Institutional Synthesis"]
+    headers = ["Ticker", "Cost", "Price", "Support", "Resist", "ATR Stop", "OBV14 / DMI", "MACD", "Trend", "Rec.", "Institutional Synthesis"]
     for header_title in headers:
         header_row.cell(header_title)
         
@@ -842,7 +841,7 @@ with pdf.table(col_widths=column_widths, text_align="LEFT", line_height=4.5, pad
         obv_val = market_metrics.get("obv_status", str(stock.get("obv_status", "")))
         dmi_val = market_metrics.get("dmi_summary", "")
         row.cell(f"{obv_val}\n{dmi_val}" if dmi_val else obv_val)
-        row.cell(str(stock.get("macd_status", "")))
+        row.cell(market_metrics.get("macd_status", str(stock.get("macd_status", ""))))
         
         # Trend Color
         if "bullish" in trend_status:
@@ -945,7 +944,9 @@ if has_any_shares:
             target = m["target_3r"]
             
             # Determine partial scale-out / execution blueprint
-            if "sell" in rec.lower():
+            if "take-profit" in rec.lower():
+                plan_str = f"Take-Profit ({pnl_pct:+.1f}%). Lock in gains now; momentum/target signal active."
+            elif "sell" in rec.lower():
                 if m.get("has_large_downside_vacuum", False):
                     plan_str = f"Stop breached ({m['atr_stop']}). CRITICAL: {m.get('dist_s', 0):.0f}% room to fall to support ({m['support']}); de-risk/cut loss now."
                 elif m.get("near_support_floor", False) and m.get("is_oversold", False):
@@ -953,7 +954,7 @@ if has_any_shares:
                 elif m.get("is_oversold", False):
                     plan_str = f"Stop breached ({m['atr_stop']}). WARNING: RSI oversold ({m.get('rsi', '')}); trim into bounce."
                 else:
-                    plan_str = f"Exit priority. Violates stop {m['atr_stop']}."
+                    plan_str = f"Exit priority. Violates stop {m['atr_stop']} / trend breakdown."
             elif pnl_pct >= 5.0:
                 trim_shares = max(round(sh * 0.30, 3), 0.001) if sh >= 0.1 else sh
                 plan_str = f"Runner (+{pnl_pct:.1f}%). Hold toward ${target}; trim 30% ({trim_shares:g} sh) at target."
