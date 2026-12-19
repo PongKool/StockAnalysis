@@ -991,15 +991,24 @@ except PermissionError:
     print(f"Notice: '{filename}' is open. Saved to '{alt_filename}'.")
 
 # Auto-cleanup: delete US report PDFs older than 2 days (48 hours)
-retention_cutoff = time.time() - (2 * 86400)
-us_report_pattern = re.compile(r"^us_market_analysis(?:_\d{8}_\d{6}(?:_alt)?|_\d{6})?\.pdf$")
+# Parses YYYYMMDD_HHMMSS from filename so it works on GitHub Actions runners (where git checkout resets file mtime)
+now_th = datetime.now(th_tz)
+retention_cutoff_dt = now_th - timedelta(days=2)
+us_report_pattern = re.compile(r"^us_market_analysis(?:_(\d{8}_\d{6})(?:_alt)?|_\d{6})?\.pdf$")
 for fname in os.listdir(report_dir):
-    if us_report_pattern.match(fname):
+    m_fn = us_report_pattern.match(fname)
+    if m_fn:
         fpath = os.path.join(report_dir, fname)
         if os.path.abspath(fpath) == os.path.abspath(output_path):
             continue
         try:
-            if os.path.isfile(fpath) and os.path.getmtime(fpath) < retention_cutoff:
+            if not os.path.isfile(fpath):
+                continue
+            if m_fn.group(1):
+                file_dt = datetime.strptime(m_fn.group(1), "%Y%m%d_%H%M%S").replace(tzinfo=th_tz)
+            else:
+                file_dt = datetime.fromtimestamp(os.path.getmtime(fpath), tz=th_tz)
+            if file_dt < retention_cutoff_dt:
                 os.remove(fpath)
                 print(f"Auto-deleted old report (>2 days): {fname}")
         except OSError as e:
