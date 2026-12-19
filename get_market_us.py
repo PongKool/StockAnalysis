@@ -675,30 +675,40 @@ response = None
 input_tokens = 0
 output_tokens = 0
 
+# Model fallback chain: newest Flash-class first; switches immediately if queued/503/429
+GEMINI_MODELS = [
+    ("gemini-4-hydrogen", 1.50, 7.50, True),
+    ("gemini-3.8-flash", 0.75, 3.75, True),
+    ("gemini-3.6-flash", 0.75, 3.75, True),
+    ("gemini-3.5-flash-lite", 0.30, 2.50, False),
+]
+used_model_name = GEMINI_MODELS[0][0]
+used_in_rate, used_out_rate = GEMINI_MODELS[0][1], GEMINI_MODELS[0][2]
+
 if client is not None and (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")):
-    max_retries = 3
-    retry_delay = 2
-    for attempt in range(max_retries):
+    for model_id, in_rate, out_rate, use_thinking in GEMINI_MODELS:
         try:
-            print(f"Generating institutional technical synthesis via gemini-3.6-flash (Attempt {attempt + 1}/{max_retries})...")
+            print(f"Generating institutional technical synthesis via {model_id}...")
+            cfg_kwargs = {
+                "response_mime_type": "application/json",
+                "response_schema": StockAnalysisList,
+                "temperature": 0.2,
+            }
+            if use_thinking:
+                cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level="low")
             response = client.models.generate_content(
-                model='gemini-3.6-flash',
+                model=model_id,
                 contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_schema=StockAnalysisList,
-                    thinking_config=types.ThinkingConfig(thinking_level="low"),
-                    temperature=0.2
-                )
+                config=types.GenerateContentConfig(**cfg_kwargs)
             )
             analysis_data = json.loads(response.text.strip())["analyses"]
-            print("Successfully received structured AI synthesis from gemini-3.6-flash.")
+            used_model_name = model_id
+            used_in_rate, used_out_rate = in_rate, out_rate
+            print(f"Successfully received structured AI synthesis from {model_id}.")
             break
         except Exception as e:
-            print(f"API Attempt {attempt + 1} note: {e}")
-            if attempt < max_retries - 1:
-                time.sleep(retry_delay)
-                retry_delay *= 2
+            print(f"Model {model_id} skipped ({e}); trying next fallback...")
+            time.sleep(1)
 
 if analysis_data is None:
     print("AI API unavailable. Utilizing proven quantitative engine notes directly.")
@@ -706,11 +716,10 @@ if analysis_data is None:
 
 # Calculate Token Costs
 if response and hasattr(response, 'usage_metadata') and response.usage_metadata:
-    input_tokens = response.usage_metadata.prompt_token_count
-    output_tokens = response.usage_metadata.candidates_token_count
+    input_tokens = response.usage_metadata.prompt_token_count or 0
+    output_tokens = response.usage_metadata.candidates_token_count or 0
 
-# Gemini 3.6 Flash Pricing ($0.075 / 1M prompt, $0.30 / 1M output)
-cost_usd = ((input_tokens * 0.075) / 1000000) + ((output_tokens * 0.30) / 1000000)
+cost_usd = ((input_tokens * used_in_rate) / 1000000) + ((output_tokens * used_out_rate) / 1000000)
 
 try:
     thb_ticker = yf.Ticker("THB=X")
@@ -723,7 +732,7 @@ cost_thb = cost_usd * usd_to_thb_rate
 if input_tokens == 0 and output_tokens == 0:
     token_cost_display = "Engine: Pure Quant Offline (+224% Rulebook) | Cost: $0.00"
 else:
-    token_cost_display = f"AI: gemini-3.6-flash (Hybrid Co-Pilot) | Tokens: In {input_tokens:,} / Out {output_tokens:,} | Cost: ${cost_usd:.6f} (~{cost_thb:.2f} THB)"
+    token_cost_display = f"AI: {used_model_name} (Hybrid Co-Pilot) | Tokens: In {input_tokens:,} / Out {output_tokens:,} | Cost: ${cost_usd:.6f} (~{cost_thb:.2f} THB)"
 
 # ==============================================================================
 # 6. COMPILE INSTITUTIONAL PDF REPORT
