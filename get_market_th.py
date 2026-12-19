@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import yfinance as yf
 from google import genai
@@ -7,6 +8,7 @@ from pydantic import BaseModel, Field
 from fpdf import FPDF
 from fpdf.fonts import FontFace
 from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
 import pandas as pd
 import numpy as np
 import time
@@ -48,16 +50,16 @@ my_costs = {
     "CPALL.BK": 0,
     "BBL.BK": 194.33,
     "BDMS.BK": 21.24,
-    "CPN.BK": 0,
-    "BAY.BK": 0,
+    "SCC.BK": 0,
+    "CRC.BK": 0,
     # User's Additional Holdings & Watchlist
-    "PTTGC.BK": 54.09,
+    "PRM.BK": 8.79,
     "TU.BK": 0,
     "WHA.BK": 0,
     "BCP.BK": 0,
     "BH.BK": 0,
     "GPSC.BK": 0,
-    "PRM.BK": 8.79
+    "PTTGC.BK": 54.09
 }
 
 tickers = list(my_costs.keys())
@@ -70,7 +72,7 @@ class StockAnalysisSchema(BaseModel):
     obv_status: str = Field(description="Rising/Falling/Flat")
     macd_status: str = Field(description="MACD crossover/territory state.")
     trend: str = Field(description="Bullish/Bearish/Sideways")
-    recommendation: str = Field(description="Buy (Leader Pullback)/Buy (Leader Breakout)/Buy (Support Bounce)/Hold (Core Leader)/Hold/Hold (Accumulate)/Sell (Take-Profit)/Sell (Cut Loss)/Sell (Trend Breakdown)/Watch")
+    recommendation: str = Field(description="Buy (Leader Pullback)/Buy (Leader Breakout)/Buy (Breakout)/Buy (Support Bounce)/Hold (Core Leader)/Hold/Hold (Accumulate)/Sell (Take-Profit)/Sell (Cut Loss)/Sell (Trend Breakdown)/Watch")
     important_note: str = Field(description="Crisp institutional justification strictly under 35 words citing levels.")
 
 class StockAnalysisList(BaseModel):
@@ -84,7 +86,7 @@ macro_regime = "Neutral/Consolidating"
 
 try:
     macro_stock = yf.Ticker("TDEX.BK")
-    macro_hist = macro_stock.history(period="6mo", auto_adjust=False)
+    macro_hist = macro_stock.history(period="6mo", auto_adjust=True)
     macro_hist = macro_hist.dropna(subset=["Close"])
 
     if len(macro_hist) >= 50:
@@ -114,7 +116,7 @@ try:
     batch_df = yf.download(
         tickers=tickers,
         period="6mo",
-        auto_adjust=False,
+        auto_adjust=True,
         group_by="column",
         progress=False
     )
@@ -128,6 +130,8 @@ except Exception as e:
 calculated_market_data = {}
 quant_decision_data = []
 data_summary = f"THAI MACRO REGIME (TDEX): {macro_regime}\n"
+now_th = datetime.now(ZoneInfo("Asia/Bangkok"))
+is_set_market_open = (now_th.weekday() < 5) and ((10, 0) <= (now_th.hour, now_th.minute) < (16, 35))
 
 # ==============================================================================
 # 4. RELATIVE STRENGTH MOMENTUM LEADERBOARD (Top Leaders +81.54% Backtested Engine)
@@ -205,9 +209,11 @@ for ticker in tickers:
         tr = pd.concat([h_l, h_c, l_c], axis=1).max(axis=1)
         atr = float(tr.ewm(alpha=1/14, adjust=False).mean().iloc[-1])
 
-        # 2. OBV (14-day EMA Volume Trend)
-        direction = hist['Close'].diff().apply(lambda x: 1 if x > 0 else (-1 if x < 0 else 0))
-        obv = (direction * hist['Volume']).cumsum()
+        # 2. OBV (14-day EMA Volume Trend - wait for volume to settle during SET hours)
+        is_set_intraday = is_set_market_open and (hist.index[-1].date() == now_th.date()) and (len(hist) > 20)
+        hist_obv = hist.iloc[:-1] if is_set_intraday else hist
+        direction = hist_obv['Close'].diff().apply(lambda x: 1 if x > 0 else (-1 if x < 0 else 0))
+        obv = (direction * hist_obv['Volume']).cumsum()
         latest_obv = obv.iloc[-1]
         obv_ema14 = obv.ewm(span=14, adjust=False).mean().iloc[-1]
         obv_trend = "Rising" if latest_obv > obv_ema14 else "Falling"
@@ -356,6 +362,7 @@ for ticker in tickers:
             elif is_tactical_tp_alert:
                 display_tp_stop = trailing_stop_level if trailing_stop_level > 0 else (recent_high_20d - 1.5 * atr)
                 quant_rec = "Sell (Take-Profit)"
+                quant_note = f"Tactical Take-Profit ({pnl_pct_held:+.1f}% P&L). Testing resistance/pulling back; lock in gains or tighten stop to {display_tp_stop:.2f} THB."
             # 5. Trend Breakdown Exit (Early Capital Defense)
             # Held position closed below 50-day SMA with Falling OBV and Bearish MACD
             elif (not above_sma50) and (not rising_obv) and (not bullish_macd):
@@ -417,6 +424,8 @@ for ticker in tickers:
             "target_3r": f"{target_price:.2f}",
             "atr_stop": f"{display_stop:.2f}",
             "display_cost": display_cost,
+            "obv_status": obv_trend,
+            "macd_status": macd_status,
             "recommendation": quant_rec,
             "trend": quant_trend,
             "note": quant_note
@@ -440,7 +449,7 @@ for ticker in tickers:
             f"Quant_Rec: {quant_rec} | Quant_Trend: {quant_trend} | "
             f"Support: {support_level:.2f} | Resist: {resistance_level:.2f} | "
             f"Target3R: {target_price:.2f} | Stop: {display_stop:.2f} | "
-            f"OBV: {obv_trend} | MACD: {macd_status} | Reversal_Attempt: {reversal_alert}\n"
+            f"OBV: {obv_trend} | MACD: {macd_status} | Reversal_Attempt: {reversal_alert} | Quant_Note: {quant_note}\n"
         )
     except Exception as e:
         print(f"Error gathering data for {ticker}: {e}")
@@ -636,8 +645,8 @@ with pdf.table(col_widths=col_widths, borders_layout="HORIZONTAL_LINES", line_he
         row.cell(market_metrics["latest_price"])
         row.cell(market_metrics["support"])
         row.cell(market_metrics["resistance"])
-        row.cell(str(stock.get("obv_status", "")))
-        row.cell(str(stock.get("macd_status", "")))
+        row.cell(market_metrics.get("obv_status", str(stock.get("obv_status", ""))))
+        row.cell(market_metrics.get("macd_status", str(stock.get("macd_status", ""))))
         
         # Trend Color
         if "bullish" in trend_status:
@@ -668,11 +677,40 @@ with pdf.table(col_widths=col_widths, borders_layout="HORIZONTAL_LINES", line_he
         row.cell(important_note_clean, align="L")
 
 
-filename = "thai_market_analysis.pdf"
+report_dir = os.path.dirname(os.path.abspath(__file__)) or "."
+th_tz = timezone(timedelta(hours=7))
+ts_str = datetime.now(th_tz).strftime("%Y%m%d_%H%M%S")
+filename = f"thai_market_analysis_{ts_str}.pdf"
+output_path = os.path.join(report_dir, filename)
 try:
-    pdf.output(filename)
+    pdf.output(output_path)
     print(f"Thai portfolio analysis finalized successfully as {filename}.")
 except PermissionError:
-    alt_filename = f"thai_market_analysis_{datetime.now().strftime('%H%M%S')}.pdf"
-    pdf.output(alt_filename)
+    alt_filename = f"thai_market_analysis_{ts_str}_alt.pdf"
+    output_path = os.path.join(report_dir, alt_filename)
+    pdf.output(output_path)
     print(f"Notice: '{filename}' is open. Saved to '{alt_filename}'.")
+
+# Auto-cleanup: delete Thai report PDFs older than 2 days (48 hours)
+# Parses YYYYMMDD_HHMMSS from filename so it works on GitHub Actions runners (where git checkout resets file mtime)
+now_th_cleanup = datetime.now(th_tz)
+retention_cutoff_dt = now_th_cleanup - timedelta(days=2)
+th_report_pattern = re.compile(r"^thai_market_analysis(?:_(\d{8}_\d{6})(?:_alt)?|_\d{6})?\.pdf$")
+for fname in os.listdir(report_dir):
+    m_fn = th_report_pattern.match(fname)
+    if m_fn:
+        fpath = os.path.join(report_dir, fname)
+        if os.path.abspath(fpath) == os.path.abspath(output_path):
+            continue
+        try:
+            if not os.path.isfile(fpath):
+                continue
+            if m_fn.group(1):
+                file_dt = datetime.strptime(m_fn.group(1), "%Y%m%d_%H%M%S").replace(tzinfo=th_tz)
+            else:
+                file_dt = datetime.fromtimestamp(os.path.getmtime(fpath), tz=th_tz)
+            if file_dt < retention_cutoff_dt:
+                os.remove(fpath)
+                print(f"Auto-deleted old report (>2 days): {fname}")
+        except OSError as e:
+            print(f"Notice: Could not remove old report '{fname}': {e}")
