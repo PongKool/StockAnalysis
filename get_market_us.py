@@ -399,16 +399,29 @@ for ticker in tickers:
 
         # --- 3.0:1 MATHEMATICAL PROFIT TARGET & STOP LOSS (From Backtest Engine) ---
         entry_ref = float(cost_val) if is_owned else latest_close
+        trailing_stop_level = 0.0
+        is_trailing_stop_breached = False
+        peak_gain_pct = 0.0
         if is_owned:
             atr_stop_loss = float(entry_ref - (4.25 * atr))
             initial_risk = max(entry_ref - atr_stop_loss, 1.5 * atr)
             target_3r = float(entry_ref + (3.0 * initial_risk))
             is_stop_breached = (latest_close <= atr_stop_loss) or is_support_breakdown
+
+            # Profit-Protection Trailing Stop: activates once 20-day peak gain >= +15% and currently up >= +5%
+            recent_high_20d = float(hist['High'].tail(min(20, len(hist))).max())
+            peak_gain_pct = ((recent_high_20d - entry_ref) / entry_ref) * 100 if entry_ref > 0 else 0.0
+            cur_gain_pct = ((latest_close - entry_ref) / entry_ref) * 100 if entry_ref > 0 else 0.0
+            if peak_gain_pct >= 15.0 and cur_gain_pct >= 5.0:
+                trailing_stop_level = float(max(recent_high_20d - (3.0 * atr), entry_ref * 1.05))
+                is_trailing_stop_breached = (latest_close <= trailing_stop_level)
         else:
             atr_stop_loss = float(latest_close - (4.25 * atr))
             initial_risk = max(latest_close - support_level, 1.5 * atr)
             target_3r = float(latest_close + (3.0 * initial_risk))
             is_stop_breached = is_support_breakdown
+
+        active_stop_loss = trailing_stop_level if (is_owned and trailing_stop_level > atr_stop_loss) else atr_stop_loss
 
         r_achieved = ((latest_close - entry_ref) / initial_risk) if is_owned else 0.0
         r_achieved_str = f"{r_achieved:.1f}R" if is_owned else "New Trade"
@@ -478,6 +491,12 @@ for ticker in tickers:
                 quant_rec = "Sell (Take-Profit)"
                 quant_trend = "Bullish"
                 quant_note = f"{tag_str}Reached 3:1 target {target_3r:.2f} (+{pnl_pct:.1f}% P&L). Take profit to lock in asymmetric gains."
+
+            # 2b. Profit-Protection Trailing Stop Triggered (activated after >= +15% peak gain)
+            elif is_trailing_stop_breached and is_profitable:
+                quant_rec = "Sell (Take-Profit)"
+                quant_trend = trend
+                quant_note = f"{tag_str}Breached trailing stop {trailing_stop_level:.2f} after +{peak_gain_pct:.1f}% peak. Lock in +{pnl_pct:.1f}% profit."
                 
             # 3. Bearish Divergence in Profitable Position
             # Guard: do not trigger early Bearish Divergence Take-Profit on an XD day while MACD remains Bullish
@@ -504,7 +523,7 @@ for ticker in tickers:
                     quant_note = f"{tag_str}Leading runner (+{pnl_pct:.1f}%); presses resistance {resistance_level:.2f} ({dist_r:.1f}% away). Hold for expansion toward target {target_3r:.2f}."
                 else:
                     quant_rec = "Hold"
-                    quant_note = f"{tag_str}Solid runner (+{pnl_pct:.1f}% P&L). Floating {dist_s:.1f}% over support {support_level:.2f}; trailing stop defends at {atr_stop_loss:.2f}. Target: {target_3r:.2f}."
+                    quant_note = f"{tag_str}Solid runner (+{pnl_pct:.1f}% P&L). Floating {dist_s:.1f}% over support {support_level:.2f}; trailing stop defends at {active_stop_loss:.2f}. Target: {target_3r:.2f}."
                     
             # 5. Position in Drawdown (-5% or lower)
             elif pnl_pct <= -5.0:
@@ -582,14 +601,14 @@ for ticker in tickers:
         pos_market_val = (shares_val * latest_close) if shares_val > 0 else 0.0
         pos_cost_val = (shares_val * cost_val) if shares_val > 0 else 0.0
         pos_dollar_pnl = (pos_market_val - pos_cost_val) if shares_val > 0 else 0.0
-        pos_dollar_risk = (shares_val * max(0.0, latest_close - atr_stop_loss)) if shares_val > 0 else 0.0
+        pos_dollar_risk = (shares_val * max(0.0, latest_close - active_stop_loss)) if shares_val > 0 else 0.0
 
         calculated_market_data[ticker] = {
             "latest_price": f"{latest_close:.2f}",
             "support": f"{support_level:.2f}",
             "resistance": f"{resistance_level:.2f}",
             "target_3r": f"{target_3r:.2f}",
-            "atr_stop": f"{atr_stop_loss:.2f}",
+            "atr_stop": f"{active_stop_loss:.2f}",
             "poc": f"{poc_midpoint:.2f}",
             "squeeze": squeeze_str,
             "cost_display": actual_cost_str,
@@ -628,7 +647,7 @@ for ticker in tickers:
             f"T: {ticker} | Cost: {actual_cost_str} | Price: {latest_close:.2f} | "
             f"Quant_Rec: {quant_rec} | Quant_Trend: {quant_trend} | Divergence: {div_status} | "
             f"S: {support_level:.2f} (Dist_Support: {dist_s:.1f}%) | R: {resistance_level:.2f} | Target3R: {target_3r:.2f} (Gain: {r_achieved_str}) | "
-            f"Stop: {atr_stop_loss:.2f} | POC: {poc_midpoint:.2f} | Squeeze: {squeeze_str} | "
+            f"Stop: {active_stop_loss:.2f} | POC: {poc_midpoint:.2f} | Squeeze: {squeeze_str} | "
             f"At_Support: {is_at_support} | Bounce_Confirmed: {is_bounce_confirmed} | "
             f"RSI14: {latest_rsi:.1f} | OBV: {obv_trend} | MACD: {macd_status} | "
             f"DMI: ADX={stock_adx:.1f} (+DI={stock_di_plus:.1f}/-DI={stock_di_minus:.1f}) | Quant_Note: {quant_note}\n"
