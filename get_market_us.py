@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import yfinance as yf
 from google import genai
@@ -43,7 +44,7 @@ my_portfolio = {
     "NVDA": {"cost": 0, "shares": 0}, 
     "AVGO": {"cost": 0, "shares": 0}, 
     "MSFT": {"cost": 0, "shares": 0.0}, 
-    "AMD":   {"cost": 490.65, "shares": 3.05}, 
+    "AMD":  {"cost": 496.38, "shares": 4.02}, 
     "GOOG": {"cost": 264.07, "shares": 7.56}, 
     "SNDK": {"cost": 0, "shares": 0}, 
     "ARCC": {"cost": 18.62, "shares": 187.72}, 
@@ -52,7 +53,7 @@ my_portfolio = {
     "DELL": {"cost": 377.12, "shares": 3.97}, 
     "TSM":  {"cost": 0, "shares": 0}, 
     "PLTR": {"cost": 0, "shares": 0}, 
-    "ASML": {"cost": 0, "shares": 0},
+    "ASML": {"cost": 1425.21, "shares": 0.35},
     "MA":   {"cost": 0, "shares": 0},
     "DIS":  {"cost": 0, "shares": 0.0},
     "SKHY": {"cost": 141.67, "shares": 17.62},
@@ -60,7 +61,7 @@ my_portfolio = {
     "IHAK": {"cost": 72.27, "shares": 48.36},
     "VST": {"cost": 136.35, "shares": 3.66},
     "VLO": {"cost": 343.04, "shares": 1.46},
-    "EQIX": {"cost": 1051.96, "shares": 0.47}
+    "EQIX": {"cost": 1057.95, "shares": 0.94}
 
 }
 
@@ -393,10 +394,8 @@ for ticker in tickers:
         is_breakout = (latest_close > prev_resistance_level)
         is_support_breakdown = (latest_close < (prev_support_level * 0.98))
 
-        ema_series = hist.ta.ema(length=200)
-        ema200 = float(ema_series.iloc[-1]) if (ema_series is not None and not ema_series.empty and not pd.isna(ema_series.iloc[-1])) else float(latest_close)
-        ema50_series = hist.ta.ema(length=50)
-        stock_ema50 = float(ema50_series.iloc[-1]) if (ema50_series is not None and not ema50_series.empty and not pd.isna(ema50_series.iloc[-1])) else float(latest_close)
+        ema200 = float(hist['Close'].ewm(span=200, adjust=False).mean().iloc[-1]) if len(hist) >= 200 else float(latest_close)
+        stock_ema50 = float(hist['Close'].ewm(span=50, adjust=False).mean().iloc[-1]) if len(hist) >= 50 else float(latest_close)
 
         # --- 3.0:1 MATHEMATICAL PROFIT TARGET & STOP LOSS (From Backtest Engine) ---
         entry_ref = float(cost_val) if is_owned else latest_close
@@ -977,11 +976,31 @@ if has_any_shares:
             bg_c = (255, 255, 255) if p_idx % 2 == 0 else (248, 250, 252)
             prow.cell(plan_str, style=FontFace(size_pt=6.5, color=(71, 85, 105), fill_color=bg_c))
 
-filename = "us_market_analysis.pdf"
+report_dir = os.path.dirname(os.path.abspath(__file__)) or "."
+th_tz = timezone(timedelta(hours=7))
+ts_str = datetime.now(th_tz).strftime("%Y%m%d_%H%M%S")
+filename = f"us_market_analysis_{ts_str}.pdf"
+output_path = os.path.join(report_dir, filename)
 try:
-    pdf.output(filename)
+    pdf.output(output_path)
     print(f"PDF output finalized successfully as {filename}.")
 except PermissionError:
-    alt_filename = f"us_market_analysis_{datetime.now().strftime('%H%M%S')}.pdf"
-    pdf.output(alt_filename)
+    alt_filename = f"us_market_analysis_{ts_str}_alt.pdf"
+    output_path = os.path.join(report_dir, alt_filename)
+    pdf.output(output_path)
     print(f"Notice: '{filename}' is open. Saved to '{alt_filename}'.")
+
+# Auto-cleanup: delete US report PDFs older than 2 days (48 hours)
+retention_cutoff = time.time() - (2 * 86400)
+us_report_pattern = re.compile(r"^us_market_analysis(?:_\d{8}_\d{6}(?:_alt)?|_\d{6})?\.pdf$")
+for fname in os.listdir(report_dir):
+    if us_report_pattern.match(fname):
+        fpath = os.path.join(report_dir, fname)
+        if os.path.abspath(fpath) == os.path.abspath(output_path):
+            continue
+        try:
+            if os.path.isfile(fpath) and os.path.getmtime(fpath) < retention_cutoff:
+                os.remove(fpath)
+                print(f"Auto-deleted old report (>2 days): {fname}")
+        except OSError as e:
+            print(f"Notice: Could not remove old report '{fname}': {e}")
