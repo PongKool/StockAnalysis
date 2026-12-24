@@ -35,5 +35,5 @@ jobs:
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          git add -A thai_market_analysis*.pdf
+          git add -A
           git diff --quiet && git diff --staged --quiet || (git commit -m "Automated Thai PDF Update [skip ci]" && git push)
