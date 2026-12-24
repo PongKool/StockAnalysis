@@ -148,7 +148,7 @@ except Exception as e:
 # 4. QUANTITATIVE DECISION ENGINE (+224.39% Backtested Strategy)
 # ==============================================================================
 def compute_sr_levels(df_slice):
-    """Compute hybrid POC / Bollinger Band / MACD Support & Resistance for a history slice."""
+    """Compute fixed structural Support & Resistance (Volume POC + MACD Swing Pivots) for a history slice."""
     ref_close = float(df_slice['Close'].iloc[-1])
     hl = df_slice['High'] - df_slice['Low']
     hc = (df_slice['High'] - df_slice['Close'].shift()).abs()
@@ -161,13 +161,9 @@ def compute_sr_levels(df_slice):
     m_line = e12 - e26
     s_line = m_line.ewm(span=9, adjust=False).mean()
 
+    # Bollinger Bands used strictly for Squeeze detection (not drifting S/R levels)
     bb = df_slice.ta.bbands(length=20, std=2)
-    l_col = [c for c in bb.columns if c.startswith('BBL')][0]
-    u_col = [c for c in bb.columns if c.startswith('BBU')][0]
     w_col = [c for c in bb.columns if c.startswith('BBB')][0]
-
-    bb_l = float(bb[l_col].iloc[-1])
-    bb_u = float(bb[u_col].iloc[-1])
     bb_bw = float(bb[w_col].iloc[-1])
     squeezed = bb_bw < 5.0
     sq_str = "Squeeze Active (Expansion Imminent)" if squeezed else "Normal Volatility"
@@ -215,11 +211,9 @@ def compute_sr_levels(df_slice):
     min_prox = max(1.0 * atr_s, ref_close * 0.02)
     max_prox = 3.0 * atr_s
 
-    v_sups = [x for x in (poc_mid, bb_l) if (x < ref_close) and (min_prox <= (ref_close - x) <= max_prox)]
-    sup_lvl = float(max(v_sups)) if v_sups else float(m_sup)
-
-    v_ress = [x for x in (poc_mid, bb_u) if (x > ref_close) and (min_prox <= (x - ref_close) <= max_prox)]
-    res_lvl = float(min(v_ress)) if v_ress else float(m_res)
+    # Fixed structural candidates only (Volume POC if within 1-3x ATR, otherwise MACD swing pivots)
+    sup_lvl = float(poc_mid) if ((poc_mid < ref_close) and (min_prox <= (ref_close - poc_mid) <= max_prox)) else float(m_sup)
+    res_lvl = float(poc_mid) if ((poc_mid > ref_close) and (min_prox <= (poc_mid - ref_close) <= max_prox)) else float(m_res)
 
     if (res_lvl - sup_lvl) < (2.0 * atr_s):
         sup_lvl, res_lvl = float(m_sup), float(m_res)
