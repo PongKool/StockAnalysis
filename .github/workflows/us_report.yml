@@ -35,6 +35,6 @@ jobs:
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git add -A us_market_analysis*.pdf
+          git add -A
           git commit -m "Auto-generate latest market analysis PDF [skip ci]" || echo "No changes to commit"
           git push
