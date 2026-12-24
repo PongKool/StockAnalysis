@@ -37,7 +37,7 @@ def parse_position(entry):
 # For owned stocks, provide {"cost": <price>, "shares": <quantity>}
 # Fractional shares (e.g., 1.5, 0.45) are fully supported!
 my_portfolio = {
-    "AMZN": {"cost": 0, "shares": 0.0}, 
+    "AMZN": {"cost": 268.92, "shares": 5.57}, 
     "META": {"cost": 0, "shares": 0.0}, 
     "COST": {"cost": 0, "shares": 0.0},
     "AMAT": {"cost": 0, "shares": 0},
@@ -48,18 +48,18 @@ my_portfolio = {
     "GOOG": {"cost": 264.07, "shares": 7.56}, 
     "SNDK": {"cost": 0, "shares": 0}, 
     "ARCC": {"cost": 18.62, "shares": 187.72}, 
-    "LLY":  {"cost": 0, "shares": 0}, 
+    "LLY":  {"cost": 1343.80, "shares": 0.74}, 
     "GEV":  {"cost": 0, "shares": 0}, 
     "DELL": {"cost": 377.12, "shares": 3.97}, 
     "TSM":  {"cost": 0, "shares": 0}, 
     "PLTR": {"cost": 0, "shares": 0}, 
-    "ASML": {"cost": 1425.21, "shares": 0.35},
+    "ASML": {"cost": 0, "shares": 0},
     "MA":   {"cost": 0, "shares": 0},
     "DIS":  {"cost": 0, "shares": 0.0},
-    "SKHY": {"cost": 141.67, "shares": 17.62},
-    "ANT": {"cost": 103.68, "shares": 24.08},
+    "SKHY": {"cost": 0, "shares": 0},
+    "ANT": {"cost": 0, "shares": 0},
     "IHAK": {"cost": 72.27, "shares": 48.36},
-    "VST": {"cost": 136.35, "shares": 3.66},
+    "VST": {"cost": 144.18, "shares": 10.39},
     "VLO": {"cost": 343.04, "shares": 1.46},
     "EQIX": {"cost": 1057.95, "shares": 0.94}
 
